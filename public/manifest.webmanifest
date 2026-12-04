@@ -1,0 +1,12 @@
+{
+  "name": "Prospekt Radar",
+  "short_name": "Prospekte",
+  "description": "This week's leaflets and offers from Lidl, ALDI SÜD, REWE, dm and Rossmann.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#E9EDF2",
+  "theme_color": "#E9EDF2",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

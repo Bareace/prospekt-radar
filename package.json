@@ -1,0 +1,17 @@
+{
+  "name": "prospekt-radar",
+  "version": "1.0.0",
+  "description": "This week's leaflets and offers from Lidl, ALDI SÜD, REWE, dm and Rossmann in your city, with a watchlist and a shopping list.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": ["prospekt", "angebote", "lidl", "aldi", "rewe", "dm", "rossmann", "karlsruhe", "pwa"],
+  "license": "MIT"
+}

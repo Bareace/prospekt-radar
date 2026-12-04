@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: prospekt-radar
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: "true"
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: DEFAULT_CITY
+        value: Karlsruhe

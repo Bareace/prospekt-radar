@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Prospekt Radar</title>
+  <meta name="description" content="This week's leaflets and offers from Lidl, ALDI SÜD, REWE, dm and Rossmann.">
+  <meta name="theme-color" content="#E9EDF2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141922" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="#/" aria-label="Prospekt Radar">
+      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><path d="M6 8h17l11 12-11 12H6z" fill="var(--sticker)" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round"/><circle cx="24.5" cy="20" r="2.6" fill="var(--ink)"/></svg>
+      <span class="name">Prospekt Radar</span>
+      <span class="city" id="city"></span>
+    </a>
+    <a class="gear" href="#/settings" aria-label="Einstellungen">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </a>
+  </header>
+  <main id="view" tabindex="-1"></main>
+  <nav class="tabs" aria-label="Navigation">
+    <a href="#/" data-tab="week"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h11l5 7-5 7H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Diese Woche</span></a>
+    <a href="#/search" data-tab="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 15l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Suche</span></a>
+    <a href="#/list" data-tab="list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span>Einkaufsliste</span></a>
+  </nav>
+  <dialog id="sheet" aria-label="Angebot"></dialog>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
