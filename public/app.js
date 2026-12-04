@@ -820,6 +820,24 @@ function route() {
   window.scrollTo(0, 0);
 }
 
+// Stores the app had before we started tracking this; anything newer that is
+// on by default (e.g. EDEKA) gets switched on for people who chose their stores.
+const STORES_BEFORE_TRACKING = ['lidl', 'aldi-sued', 'rewe', 'dm', 'rossmann', 'kaufland', 'penny', 'netto'];
+
+function addNewDefaultStores() {
+  if (!state.retailers.length) return;
+  const seen = new Set(LS.get('seenStores', STORES_BEFORE_TRACKING));
+  if (state.stores) {
+    const added = state.retailers.filter((r) => r.default && !seen.has(r.id) && !state.stores.includes(r.id)).map((r) => r.id);
+    if (added.length) {
+      state.stores = [...state.stores, ...added];
+      LS.set('stores', state.stores);
+      syncPush();
+    }
+  }
+  LS.set('seenStores', state.retailers.map((r) => r.id));
+}
+
 async function init() {
   setLang(LS.get('lang', null) ?? detectLang());
   try {
@@ -831,6 +849,7 @@ async function init() {
     if (meta) Object.assign(state, { retailers: meta.retailers, defaultCity: meta.defaultCity, translate: Boolean(meta.translate) });
   }
   state.byId = new Map(state.retailers.map((r) => [r.id, r]));
+  addNewDefaultStores();
   window.addEventListener('hashchange', route);
   route();
   // Coming back to an app that was left open: show this week's data, not last week's.

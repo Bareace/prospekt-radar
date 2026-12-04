@@ -1,6 +1,6 @@
 # Prospekt Radar
 
-This week's leaflets and offers from Lidl, ALDI SÜD, REWE, dm and Rossmann in your city, all in one place. The best deals come first, the things you buy often are on a watchlist, and every morning a push notification tells you what's worth a look.
+This week's leaflets and offers from Lidl, ALDI SÜD, REWE, EDEKA, dm and Rossmann in your city, all in one place. The best deals come first, the things you buy often are on a watchlist, and every morning a push notification tells you what's worth a look.
 
 <p align="center"><img src="docs/screenshot.jpg" alt="Watchlist with Nutella offers, Lidl store page with leaflets, and an offer detail sheet with a yellow price sticker" width="720"></p>
 
@@ -14,7 +14,7 @@ This week's leaflets and offers from Lidl, ALDI SÜD, REWE, dm and Rossmann in y
 - **Search** across all stores in the city, with an option to include stores you've hidden
 - **Shopping list** grouped by store with totals, tick-off and expired markers (stored on your phone)
 - Category filter and sorting by price or discount on store pages
-- Choose your city and stores (Kaufland, Penny and Netto are available too)
+- Choose your city and stores (E center, Kaufland, Penny and Netto are available too)
 - Turkish, German and English UI, with **product names translated** by DeepL (the German original stays visible where you need it in the shop), and searches like *süt* turned into *Milch* for kaufDA
 - Light and dark mode; installable as a PWA on your phone
 - **Zero runtime dependencies**: Node.js standard library only
@@ -97,7 +97,7 @@ On iPhone and iPad (iOS 16.4+), Web Push only works in the installed app: add it
 | `POST /api/push/test` | Send a test notification to a subscription (needs `NOTIFY_TOKEN`) |
 | `GET /healthz` | Health check |
 
-`city` defaults to `Karlsruhe` (or `DEFAULT_CITY`). Store ids: `lidl`, `aldi-sued`, `rewe`, `dm`, `rossmann`, `kaufland`, `penny`, `netto`.
+`city` defaults to `Karlsruhe` (or `DEFAULT_CITY`). Store ids: `lidl`, `aldi-sued`, `rewe`, `edeka`, `dm`, `rossmann`, `e-center`, `kaufland`, `penny`, `netto`.
 
 ## Run locally
 

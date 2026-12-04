@@ -1,7 +1,7 @@
 {
   "name": "Prospekt Radar",
   "short_name": "Prospekte",
-  "description": "This week's leaflets and offers from Lidl, ALDI S\u00dcD, REWE, dm and Rossmann.",
+  "description": "This week's leaflets and offers from Lidl, ALDI SÜD, REWE, EDEKA, dm and Rossmann.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#E9EDF2",

@@ -1,7 +1,7 @@
 {
   "name": "prospekt-radar",
   "version": "1.0.0",
-  "description": "This week's leaflets and offers from Lidl, ALDI SÜD, REWE, dm and Rossmann in your city, with top deals, a watchlist, push notifications and a shopping list.",
+  "description": "This week's leaflets and offers from Lidl, ALDI SÜD, REWE, EDEKA, dm and Rossmann in your city, with top deals, a watchlist, push notifications and a shopping list.",
   "type": "module",
   "main": "server.js",
   "scripts": {
