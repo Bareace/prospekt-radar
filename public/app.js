@@ -51,6 +51,82 @@ function h(tag, attrs = {}, ...children) {
 /** replaceChildren that skips null/false/'' (optional pieces of a view). */
 function put(node, ...children) {
   node.replaceChildren(...children.flat(Infinity).filter((c) => c != null && c !== false && c !== ''));
+  scheduleTranslate();
+}
+
+// ---------------------------------------------------------------- translation of German product texts
+//
+// Elements made with tx() carry their German original in data-tx. After each
+// render, scheduleTranslate() collects the ones we have no translation for
+// yet, asks the server (DeepL) once, and fills them in. Translations are kept
+// in localStorage so each text is only ever translated once per phone.
+
+const TX_MAX = 5000;
+let txCache = null;
+let txTimer = null;
+const txInflight = new Set();
+
+const translating = () => state.translate && getLang() !== 'de' && LS.get('translateNames', true) && !state.txOff;
+
+function txStore() {
+  const lang = getLang();
+  if (txCache?.lang !== lang) txCache = { lang, map: new Map(Object.entries(LS.get(`tx.${lang}`, {}))) };
+  return txCache.map;
+}
+
+function txSave() {
+  const map = txStore();
+  while (map.size > TX_MAX) map.delete(map.keys().next().value);
+  LS.set(`tx.${txCache.lang}`, Object.fromEntries(map));
+}
+
+/** Translated text if we have it, else the German original. */
+const txText = (de) => (de && translating() ? txStore().get(de) ?? de : de);
+
+/** An element showing a German product text, translated when possible. */
+function tx(tag, attrs, de) {
+  return h(tag, { ...attrs, 'data-tx': de, lang: translating() && txStore().has(de) ? getLang() : 'de' }, txText(de));
+}
+
+function scheduleTranslate() {
+  if (!translating() || txTimer) return;
+  txTimer = setTimeout(runTranslate, 60);
+}
+
+async function runTranslate() {
+  txTimer = null;
+  const map = txStore();
+  const lang = txCache.lang;
+  const nodes = [...document.querySelectorAll('[data-tx]')];
+  const missing = [...new Set(nodes.map((n) => n.dataset.tx))].filter((d) => d && !map.has(d) && !txInflight.has(d));
+  for (let i = 0; i < missing.length; i += 50) {
+    const batch = missing.slice(i, i + 50);
+    batch.forEach((d) => txInflight.add(d));
+    try {
+      const { translations } = await postJson('/api/translate', { texts: batch, to: lang });
+      for (const [de, out] of Object.entries(translations)) map.set(de, out);
+      txSave();
+    } catch (err) {
+      // Not set up, out of quota or offline: keep the German names for this session.
+      if (['translate_not_configured', 'quota_exceeded', 'bad_key'].includes(err.code)) state.txOff = true;
+      break;
+    } finally {
+      batch.forEach((d) => txInflight.delete(d));
+    }
+  }
+  if (getLang() !== lang) return;
+  for (const n of document.querySelectorAll('[data-tx]')) {
+    const out = map.get(n.dataset.tx);
+    if (out && n.textContent !== out) { n.textContent = out; n.lang = lang; }
+  }
+  for (const n of document.querySelectorAll('[data-tx-orig]')) n.hidden = !map.has(n.dataset.txOrig) || map.get(n.dataset.txOrig) === n.dataset.txOrig;
+}
+
+/** The German original under a translated name (useful in the shop, where labels are German). */
+function txOriginal(de, attrs = {}) {
+  if (!translating()) return null;
+  const known = txStore().get(de);
+  return h('span', { ...attrs, class: `orig ${attrs.class ?? ''}`, 'data-tx-orig': de, lang: 'de', hidden: !known || known === de }, de);
 }
 
 const view = document.getElementById('view');
@@ -128,7 +204,7 @@ function cached(key, url) {
 }
 
 const loadStore = (id) => cached(`store.${fold(city())}.${id}`, `/api/store?id=${encodeURIComponent(id)}&city=${encodeURIComponent(city())}`);
-const loadSearch = (q) => cached(`search.${fold(city())}.${fold(q)}`, `/api/search?q=${encodeURIComponent(q)}&city=${encodeURIComponent(city())}`);
+const loadSearch = (q) => cached(`search.${fold(city())}.${getLang()}.${fold(q)}`, `/api/search?q=${encodeURIComponent(q)}&city=${encodeURIComponent(city())}&lang=${getLang()}`);
 
 function forgetCache() {
   memo.clear();
@@ -143,8 +219,10 @@ function remember(offers) { for (const o of offers) state.offers.set(o.id, o); r
 /** Offers for a keyword: kaufDA's keyword page plus matches among the store highlights we already have. */
 async function findOffers(q, storeIds) {
   const [search, ...stores] = await Promise.allSettled([loadSearch(q), ...storeIds.map(loadStore)]);
+  // The server may have turned "süt" into "Milch"; match the store offers on the German word.
+  const searchedAs = search.status === 'fulfilled' ? search.value.data.searchedAs ?? q : q;
   const local = stores.flatMap((s) => (s.status === 'fulfilled' ? s.value.data.offers : []))
-    .filter((o) => matchesKeyword(o, q));
+    .filter((o) => matchesKeyword(o, searchedAs) || matchesKeyword(o, q));
   const remote = search.status === 'fulfilled' ? search.value.data.offers : [];
   // The same product often appears in two leaflets of one store; show it once.
   const seen = new Set();
@@ -152,6 +230,7 @@ async function findOffers(q, storeIds) {
   const all = [...remote, ...local].filter((o) => (seen.has(o.id) || seen.has(key(o)) ? false : (seen.add(o.id), seen.add(key(o)))));
   return {
     offers: remember(all),
+    searchedAs,
     known: search.status === 'fulfilled' ? search.value.data.found : true,
     failed: search.status === 'rejected' && local.length === 0,
   };
@@ -202,13 +281,13 @@ function offerCard(o) {
   ),
   h('div', { class: 'body' },
     storeTag(o.retailer, o.retailerName, true),
-    h('h3', { class: 'title' }, o.title),
+    tx('h3', { class: 'title' }, o.title),
     o.brand ? h('p', { class: 'brand' }, o.brand) : null,
     h('div', { class: 'pricerow' },
       priceSticker(o),
       o.oldPrice ? h('s', { class: 'old' }, `${o.oldPriceIsUVP ? `${t('uvp')} ` : ''}${priceFmt.format(o.oldPrice)}`) : null,
     ),
-    o.conditions?.[0] ? h('p', { class: 'cond' }, o.conditions[0]) : null,
+    o.conditions?.[0] ? tx('p', { class: 'cond' }, o.conditions[0]) : null,
     h('p', { class: `valid ${v.kind}` }, v.text),
   ),
   add);
@@ -222,7 +301,7 @@ function brochureCard(b, retailerId) {
       v.kind === 'upcoming' ? h('span', { class: 'flag' }, t('upcoming')) : null,
     ),
     storeTag(retailerId, null, true),
-    h('p', { class: 'btitle' }, b.title),
+    tx('p', { class: 'btitle' }, b.title),
     h('p', { class: `valid ${v.kind}` }, v.text),
     h('p', { class: 'pages' }, b.kind === 'collection' ? t('brochureCollection') : t('brochurePages', { n: b.pageCount ?? '?' })),
   );
@@ -250,7 +329,8 @@ function openOffer(o) {
     h('button', { class: 'close', 'aria-label': t('back') }, '×'),
     o.imageLarge || o.image ? h('img', { class: 'hero', src: o.imageLarge || o.image, alt: '', referrerpolicy: 'no-referrer' }) : null,
     storeTag(o.retailer, o.retailerName),
-    h('h2', {}, o.title),
+    tx('h2', {}, o.title),
+    txOriginal(o.title, { class: 'block' }),
     o.brand ? h('p', { class: 'brand' }, o.brand) : null,
     h('div', { class: 'pricerow' },
       priceSticker(o, true),
@@ -260,8 +340,8 @@ function openOffer(o) {
         o.basePrice ? h('p', { class: 'base' }, o.basePrice) : null,
       ),
     ),
-    o.conditions?.length ? h('ul', { class: 'conds' }, o.conditions.map((c) => h('li', {}, c))) : null,
-    o.description ? h('p', { class: 'desc' }, o.description) : null,
+    o.conditions?.length ? h('ul', { class: 'conds' }, o.conditions.map((c) => tx('li', {}, c))) : null,
+    o.description ? tx('p', { class: 'desc' }, o.description) : null,
     h('p', { class: `valid ${v.kind}` }, v.text),
     h('div', { class: 'actions' },
       add,
@@ -270,6 +350,7 @@ function openOffer(o) {
     ),
   ));
   sheet.showModal();
+  scheduleTranslate();
 }
 
 sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
@@ -423,12 +504,17 @@ function viewHome() {
   const input = h('input', { type: 'search', name: 'q', placeholder: t('watchPlaceholder'), 'aria-label': t('watchAdd'), autocomplete: 'off', enterkeyhint: 'done' });
   const form = h('form', {
     class: 'inline-form',
-    onsubmit: (e) => {
+    onsubmit: async (e) => {
       e.preventDefault();
-      const q = input.value.trim();
-      if (q.length < 2) return;
-      if (!state.watch.some((w) => fold(w) === fold(q))) { state.watch.push(q); LS.set('watch', state.watch); syncPush(); }
+      const typed = input.value.trim();
+      if (typed.length < 2) return;
       input.value = '';
+      // "süt" is saved as "Milch", the word kaufDA and the leaflets use.
+      let q = typed;
+      if (getLang() !== 'de' && state.translate) {
+        try { q = (await loadSearch(typed)).data.searchedAs || typed; } catch { /* keep what was typed */ }
+      }
+      if (!state.watch.some((w) => fold(w) === fold(q))) { state.watch.push(q); LS.set('watch', state.watch); syncPush(); }
       renderWatch();
     },
   }, input, h('button', { type: 'submit' }, t('watchAdd')));
@@ -443,7 +529,7 @@ function viewHome() {
       const count = h('span', { class: 'count' });
       const row = h('div', { class: 'watchrow' },
         h('div', { class: 'watchhead' },
-          h('span', { class: 'kw' }, q,
+          h('span', { class: 'kw' }, tx('span', {}, q),
             h('button', {
               type: 'button', class: 'x', 'aria-label': t('remove', { q }),
               onclick: () => { state.watch = state.watch.filter((w) => w !== q); LS.set('watch', state.watch); row.remove(); syncPush(); },
@@ -550,7 +636,7 @@ function viewStore(id) {
           for (const b of chips.children) { b.classList.toggle('on', b === e.currentTarget); b.setAttribute('aria-pressed', String(b === e.currentTarget)); }
           drawGrid();
         },
-      }, c ?? t('allCategories'))));
+      }, c ? tx('span', {}, c) : t('allCategories'))));
     const select = h('select', { 'aria-label': t('sortLabel'), onchange: (e) => { sort = e.target.value; drawGrid(); } },
       h('option', { value: 'default' }, t('sortDefault')),
       h('option', { value: 'price' }, t('sortPrice')),
@@ -599,8 +685,9 @@ function viewSearch(q) {
     put(results, loadingLine());
     const ids = enabledStores().map((r) => r.id);
     let showOthers = LS.get('showOthers', false);
-    findOffers(q, ids).then(({ offers, failed }) => {
+    findOffers(q, ids).then(({ offers, failed, searchedAs }) => {
       if (failed) return put(results, errorBox(t('errorStore', { store: 'kaufDA' })));
+      const asNote = searchedAs && fold(searchedAs) !== fold(q) ? h('p', { class: 'muted small' }, t('searchedAs', { q: searchedAs })) : null;
       const draw = () => {
         const mine = offers.filter((o) => ids.includes(o.retailer));
         const other = offers.filter((o) => !ids.includes(o.retailer));
@@ -608,7 +695,8 @@ function viewSearch(q) {
         const toggle = other.length ? h('label', { class: 'toggle' },
           h('input', { type: 'checkbox', checked: showOthers, onchange: (e) => { showOthers = e.target.checked; LS.set('showOthers', showOthers); draw(); } }),
           t('otherStores')) : null;
-        put(results, 
+        put(results,
+          asNote,
           toggle,
           shown.length
             ? h('div', { class: 'grid' }, shown.sort((a, b) => (a.price ?? 1e9) - (b.price ?? 1e9)).map(offerCard))
@@ -643,7 +731,7 @@ function viewList() {
             return h('li', { class: `${i.done ? 'done' : ''}${expired ? ' expired' : ''}` },
               h('label', {},
                 h('input', { type: 'checkbox', checked: i.done, onchange: (e) => { i.done = e.target.checked; LS.set('list', state.list); draw(); } }),
-                h('span', { class: 'what' }, h('span', { class: 'name' }, i.title),
+                h('span', { class: 'what' }, tx('span', { class: 'name' }, i.title), txOriginal(i.title, { class: 'sub' }),
                   h('span', { class: 'sub' }, [i.brand, expired ? t('listExpired') : v.text].filter(Boolean).join(', '))),
               ),
               h('span', { class: 'p' }, i.price != null ? `${i.priceFrom ? `${t('from')} ` : ''}${money(i.price)}` : ''),
@@ -665,6 +753,7 @@ function viewSettings() {
   const storeBoxes = state.retailers.map((r) => h('label', { class: 'storepick' },
     h('input', { type: 'checkbox', value: r.id, checked: chosen.has(r.id) }),
     storeTag(r.id)));
+  const txToggle = h('input', { type: 'checkbox', checked: LS.get('translateNames', true) });
   const langBoxes = LANGS.map((l) => h('label', { class: 'langpick' },
     h('input', { type: 'radio', name: 'lang', value: l, checked: getLang() === l }),
     { tr: 'Türkçe', de: 'Deutsch', en: 'English' }[l]));
@@ -678,13 +767,15 @@ function viewSettings() {
       LS.set('stores', state.stores);
       const lang = langBoxes.map((l) => l.querySelector('input')).find((i) => i.checked)?.value;
       if (lang) { LS.set('lang', lang); setLang(lang); }
+      LS.set('translateNames', txToggle.checked);
       syncPush();
       location.hash = '#/';
     },
   },
   h('label', { class: 'field' }, h('span', {}, t('city')), cityInput, h('small', {}, t('cityHint'))),
   h('fieldset', {}, h('legend', {}, t('stores')), h('div', { class: 'storepicks' }, storeBoxes)),
-  h('fieldset', {}, h('legend', {}, t('language')), h('div', { class: 'langpicks' }, langBoxes)),
+  h('fieldset', {}, h('legend', {}, t('language')), h('div', { class: 'langpicks' }, langBoxes),
+    state.translate ? h('label', { class: 'check translate' }, txToggle, t('translateNames')) : null),
   h('button', { type: 'submit', class: 'primary' }, t('save')));
   return [h('h1', { class: 'pagetitle' }, t('settings')), form, pushSection()];
 }
@@ -723,10 +814,10 @@ async function init() {
   try {
     const meta = await getJson('/api/retailers');
     LS.set('meta', meta);
-    Object.assign(state, { retailers: meta.retailers, defaultCity: meta.defaultCity });
+    Object.assign(state, { retailers: meta.retailers, defaultCity: meta.defaultCity, translate: Boolean(meta.translate) });
   } catch {
     const meta = LS.get('meta', null);
-    if (meta) Object.assign(state, { retailers: meta.retailers, defaultCity: meta.defaultCity });
+    if (meta) Object.assign(state, { retailers: meta.retailers, defaultCity: meta.defaultCity, translate: Boolean(meta.translate) });
   }
   state.byId = new Map(state.retailers.map((r) => [r.id, r]));
   window.addEventListener('hashchange', route);

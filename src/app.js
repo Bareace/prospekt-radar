@@ -7,6 +7,7 @@ import { extractNextData, parsePublisherPage, parseSearchPage, publisherPageUrl,
 import { RETAILERS, RETAILER_BY_ID, publicRetailer } from './retailers.js';
 import { ConfigError, mergeConfig } from './pushconfig.js';
 import { isValidSubscription, sendPush } from './webpush.js';
+import { TranslateError } from './translate.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 
@@ -17,6 +18,8 @@ export const DEFAULTS = {
   searchTtlMs: 30 * 60 * 1000,
   // kaufDA only has pages for keywords it knows; remember misses for longer.
   missTtlMs: 6 * 60 * 60 * 1000,
+  // Translation characters one visitor may spend per day (DeepL's free plan is limited).
+  translateBudgetPerIp: 20_000,
   upstreamTimeoutMs: 12_000,
   userAgent: 'prospekt-radar/1.0 (personal, non-commercial; +https://github.com/Bareace/prospekt-radar)',
 };
@@ -127,10 +130,44 @@ export function createApp(options = {}) {
     const q = (query.get('q') ?? '').trim();
     if (toSlug(q).length < 2 || q.length > 60) throw new HttpError(400, 'invalid_query');
     const city = readCity(query, cfg);
-    const next = await kaufdaPage(searchPageUrl(city, q), cfg.searchTtlMs);
-    if (!next) return sendJson(res, 200, { query: q, found: false, keyword: null, offers: [], fetchedAt: Date.now() });
+    // Someone using the app in Turkish or English may search "süt"; kaufDA needs "Milch".
+    let searchedAs = q;
+    if (cfg.translator && ['tr', 'en'].includes(query.get('lang'))) {
+      try { searchedAs = await cfg.translator.toGerman(q); } catch (err) { console.error('[translate]', err.message); }
+      if (toSlug(searchedAs).length < 2) searchedAs = q;
+    }
+    const next = await kaufdaPage(searchPageUrl(city, searchedAs), cfg.searchTtlMs);
+    if (!next) return sendJson(res, 200, { query: q, searchedAs, found: false, keyword: null, offers: [], fetchedAt: Date.now() });
     const parsed = parseSearchPage(next);
-    sendJson(res, 200, { query: q, found: true, ...parsed, fetchedAt: Date.now() });
+    sendJson(res, 200, { query: q, searchedAs, found: true, ...parsed, fetchedAt: Date.now() });
+  }
+
+  // ---- translation of product names (see src/translate.js)
+  const spentByIp = new Map(); // ip → { day, chars }
+
+  async function handleTranslate(req, res) {
+    if (!cfg.translator) throw new HttpError(503, 'translate_not_configured');
+    const body = await readJsonBody(req, 64 * 1024);
+    const lang = body.to;
+    if (!['tr', 'en'].includes(lang)) throw new HttpError(400, 'unsupported_language');
+    const texts = Array.isArray(body.texts) ? body.texts.filter((t) => typeof t === 'string' && t.trim()).map((t) => t.slice(0, 400)) : [];
+    if (!texts.length || texts.length > 60) throw new HttpError(400, 'invalid_texts');
+
+    const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
+    const day = new Date().toISOString().slice(0, 10);
+    const spent = spentByIp.get(ip)?.day === day ? spentByIp.get(ip) : { day, chars: 0 };
+    const cost = cfg.translator.uncached(texts, lang).reduce((n, t) => n + t.length, 0);
+    if (spent.chars + cost > cfg.translateBudgetPerIp) throw new HttpError(429, 'translate_budget');
+    spent.chars += cost;
+    if (spentByIp.size > 5000) spentByIp.clear();
+    spentByIp.set(ip, spent);
+
+    try {
+      sendJson(res, 200, { translations: await cfg.translator.translate(texts, lang) });
+    } catch (err) {
+      if (err instanceof TranslateError) throw new HttpError(err.code === 'quota_exceeded' ? 429 : 502, err.code);
+      throw err;
+    }
   }
 
   // ---- notifications (see src/pushconfig.js and scripts/notify.js)
@@ -200,6 +237,7 @@ export function createApp(options = {}) {
         switch (url.pathname) {
           case '/api/push/config': return await handlePushConfig(req, res);
           case '/api/push/test': return await handlePushTest(req, res);
+          case '/api/translate': return await handleTranslate(req, res);
           default: return sendJson(res, 405, { error: 'method_not_allowed' });
         }
       }
@@ -207,7 +245,7 @@ export function createApp(options = {}) {
       switch (url.pathname) {
         case '/api/push/key': return sendJson(res, 200, { enabled: pushReady(), publicKey: pushReady() ? cfg.vapid.publicKey : null });
         case '/healthz': return sendJson(res, 200, { ok: true });
-        case '/api/retailers': return sendJson(res, 200, { defaultCity: cfg.defaultCity, retailers: RETAILERS.map(publicRetailer) });
+        case '/api/retailers': return sendJson(res, 200, { defaultCity: cfg.defaultCity, translate: Boolean(cfg.translator), retailers: RETAILERS.map(publicRetailer) });
         case '/api/store': return await handleStore(url.searchParams, res);
         case '/api/search': return await handleSearch(url.searchParams, res);
         default: return await serveStatic(url.pathname, res);

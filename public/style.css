@@ -368,3 +368,10 @@ dialog#sheet[open] { animation: rise .22s ease-out; }
 .pushstatus.muted { color: var(--muted); }
 .top .sectionhead { align-items: baseline; justify-content: flex-start; gap: .6rem; }
 .top .sectionhead .muted { margin: 0; }
+
+/* ---------------------------------------------------------------- translation */
+
+.orig { color: var(--muted); font-size: .8rem; font-style: italic; }
+.orig.block { display: block; margin-top: -.25rem; font-size: .9rem; }
+.orig[hidden] { display: none; }
+.check.translate { margin-top: .8rem; }

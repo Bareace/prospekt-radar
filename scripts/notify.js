@@ -14,6 +14,7 @@ import { planNotifications, selectedStores } from '../src/notify.js';
 import { normalizeConfig } from '../src/pushconfig.js';
 import { RETAILER_BY_ID } from '../src/retailers.js';
 import { sendPush, vapidFromEnv } from '../src/webpush.js';
+import { translatorFromEnv } from '../src/translate.js';
 
 const env = process.env;
 const STATE_FILE = env.STATE_FILE || '.notify-state/state.json';
@@ -86,6 +87,7 @@ async function main() {
   const legacy = saved && !saved.devices ? { sent: saved.sent ?? {} } : null;
 
   const page = pageCache();
+  const translator = translatorFromEnv(env); // optional: DEEPL_API_KEY secret
   const nextStates = {};
   let sentCount = 0;
   let failed = 0;
@@ -100,7 +102,14 @@ async function main() {
       await summary(`- ${name}: kaufDA unreachable, skipped`);
       continue;
     }
-    const plan = planNotifications(data, device, states[key] ?? legacy, { force });
+    let plan = planNotifications(data, device, states[key] ?? legacy, { force });
+    // Product names in Turkish or English: translate only the titles this message uses, then plan again.
+    if (translator && ['tr', 'en'].includes(device.lang) && plan.titles.length) {
+      try {
+        const map = await translator.translate(plan.titles, device.lang);
+        plan = planNotifications(data, device, states[key] ?? legacy, { force, titleOf: (s) => map[s] ?? s });
+      } catch (err) { log(`translation skipped: ${err.message}`); }
+    }
     nextStates[key] = plan.state;
     await summary(`- ${name}: ${plan.messages.length} notification(s)${states[key] || legacy ? '' : ' (first run: current leaflets remembered, not announced)'}`);
 

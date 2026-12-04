@@ -15,7 +15,8 @@ This week's leaflets and offers from Lidl, ALDI SÜD, REWE, dm and Rossmann in y
 - **Shopping list** grouped by store with totals, tick-off and expired markers (stored on your phone)
 - Category filter and sorting by price or discount on store pages
 - Choose your city and stores (Kaufland, Penny and Netto are available too)
-- Turkish, German and English UI; light and dark mode; installable as a PWA on your phone
+- Turkish, German and English UI, with **product names translated** by DeepL (the German original stays visible where you need it in the shop), and searches like *süt* turned into *Milch* for kaufDA
+- Light and dark mode; installable as a PWA on your phone
 - **Zero runtime dependencies**: Node.js standard library only
 
 ## How it works
@@ -50,6 +51,14 @@ kaufDA renders its public pages with Next.js, so each page carries its data as J
 
 This is a personal, non-commercial project. Requests are cached for 30 minutes and sent with an identifying User-Agent, so normal use means a handful of page loads per hour.
 
+### Translation
+
+Leaflets are German. With `DEEPL_API_KEY` set, the app translates product names, conditions, categories and leaflet titles to Turkish or English, and translates Turkish or English search and watchlist words to German before asking kaufDA. Descriptions are only translated when you open an offer.
+
+DeepL's free plan has a limited character allowance, so every text is translated once and then kept: on the server in memory, and on each phone in localStorage. Each visitor can spend at most 20,000 new characters a day. If the allowance runs out or no key is set, the app quietly shows the German names. *Settings › Translate product names* turns it off per device.
+
+Get a key at [deepl.com/pro-api](https://www.deepl.com/pro-api) (free plan), then set `DEEPL_API_KEY` on Render. Add the same key as a GitHub Actions secret to get translated product names in notifications too.
+
 ### Notifications
 
 ```
@@ -81,7 +90,8 @@ On iPhone and iPad (iOS 16.4+), Web Push only works in the installed app: add it
 | --- | --- |
 | `GET /api/retailers` | Stores the app knows, with colours and default selection |
 | `GET /api/store?id=lidl&city=Karlsruhe` | Leaflets and selected offers for a store in a city |
-| `GET /api/search?q=Nutella&city=Karlsruhe` | Offers matching a keyword in a city (`found: false` if kaufDA doesn't know the word) |
+| `GET /api/search?q=Nutella&city=Karlsruhe&lang=tr` | Offers matching a keyword in a city (`found: false` if kaufDA doesn't know the word). With `lang=tr` or `en`, the word is translated to German first (`searchedAs`) |
+| `POST /api/translate` | Translate German product texts: `{ "texts": [...], "to": "tr" }` (needs `DEEPL_API_KEY` on the server) |
 | `GET /api/push/key` | Whether notifications are set up, and the VAPID public key |
 | `POST /api/push/config` | Save this device's push subscription and its settings, or remove it with `unsubscribe: true` (needs `NOTIFY_TOKEN`) |
 | `POST /api/push/test` | Send a test notification to a subscription (needs `NOTIFY_TOKEN`) |

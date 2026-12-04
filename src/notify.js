@@ -37,10 +37,10 @@ export const DEAL_MIN_SCORE = 30;
 
 const price = (n) => `${new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)} €`;
 
-function offerLine(o) {
+function offerLine(o, titleOf) {
   const store = RETAILER_BY_ID.get(o.retailer)?.name ?? o.retailerName ?? '';
   const pct = o.discountPct ? ` (−${o.discountPct} %)` : '';
-  return `${o.title}: ${store}, ${o.price != null ? price(o.price) : '?'}${pct}`;
+  return `${titleOf(o.title)}: ${store}, ${o.price != null ? price(o.price) : '?'}${pct}`;
 }
 
 function body(lines, tx) {
@@ -58,8 +58,14 @@ export function selectedStores(config) {
  * @param data   { stores: { [id]: { offers, brochures } }, searches: { [keyword]: offers[] } }
  * @param config the PUSH_CONFIG settings (see src/pushconfig.js)
  * @param state  { sent: { [key]: timestamp } } from the previous run, or null on the first run
+ * @param titleOf translates a German product or leaflet title for the message text
+ *
+ * The result also lists the German `titles` the messages use, so a caller can
+ * translate just those and plan again with `titleOf` (the plan is deterministic).
  */
-export function planNotifications(data, config, state, { now = Date.now(), force = false } = {}) {
+export function planNotifications(data, config, state, { now = Date.now(), force = false, titleOf: translateTitle = (s) => s } = {}) {
+  const titles = new Set();
+  const titleOf = (s) => { titles.add(s); return translateTitle(s); };
   const tx = TEXT[config.lang] ?? TEXT.de;
   const day = (ms) => new Intl.DateTimeFormat(LOCALE[config.lang] ?? 'de-DE', { weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'Europe/Berlin' }).format(new Date(ms));
   const firstRun = !state;
@@ -94,7 +100,7 @@ export function planNotifications(data, config, state, { now = Date.now(), force
       for (const o of candidates) {
         if (watchIds.has(o.id) || !once(o)) continue;
         watchIds.add(o.id);
-        if (isNew(`o:${o.id}`)) { lines.push(offerLine(o)); mark(`o:${o.id}`); }
+        if (isNew(`o:${o.id}`)) { lines.push(offerLine(o, titleOf)); mark(`o:${o.id}`); }
       }
     }
     if (lines.length) messages.push({ title: tx.watchTitle(lines.length), body: body(lines, tx), url: '/#/', tag: 'watch' });
@@ -106,7 +112,7 @@ export function planNotifications(data, config, state, { now = Date.now(), force
       .filter((o) => !watchIds.has(o.id) && once(o) && isNew(`o:${o.id}`))
       .slice(0, 3);
     for (const o of top) mark(`o:${o.id}`);
-    if (top.length) messages.push({ title: tx.dealsTitle, body: top.map(offerLine).join('\n'), url: '/#/', tag: 'deals' });
+    if (top.length) messages.push({ title: tx.dealsTitle, body: top.map((o) => offerLine(o, titleOf)).join('\n'), url: '/#/', tag: 'deals' });
   }
 
   // 3. Leaflets we haven't seen before (on the first run, just remember them)
@@ -123,7 +129,7 @@ export function planNotifications(data, config, state, { now = Date.now(), force
     if (fresh.length) {
       const lines = fresh.map(({ b, id }) => {
         const when = b.validFrom && b.validFrom > now ? tx.from(day(b.validFrom)) : b.validUntil ? tx.until(day(b.validUntil)) : '';
-        return `${RETAILER_BY_ID.get(id)?.name}: ${b.title}${when ? `, ${when}` : ''}`;
+        return `${RETAILER_BY_ID.get(id)?.name}: ${titleOf(b.title)}${when ? `, ${when}` : ''}`;
       });
       const single = new Set(fresh.map((f) => f.id)).size === 1 ? fresh[0].id : null;
       messages.push({ title: tx.brochureTitle(fresh.length), body: body(lines, tx), url: single ? `/#/store/${single}` : '/#/', tag: 'brochures' });
@@ -131,5 +137,5 @@ export function planNotifications(data, config, state, { now = Date.now(), force
   }
 
   for (const [k, ts] of Object.entries(sent)) if (now - ts > KEEP_MS) delete sent[k];
-  return { messages, state: { sent } };
+  return { messages, state: { sent }, titles: [...titles] };
 }
