@@ -61,7 +61,7 @@ Phone (Settings › Notifications)                    GitHub Actions, every morn
                                 variable
 ```
 
-The free web server sleeps and loses its disk, so the daily check runs on GitHub Actions instead, and settings are kept in a repository variable. Web Push encryption (RFC 8291) and VAPID signing (RFC 8292) are implemented with `node:crypto`, still with no dependencies. What was already sent is remembered between runs in the Actions cache, so you hear about each offer and leaflet once.
+The free web server sleeps and loses its disk, so the daily check runs on GitHub Actions instead, and settings are kept in a repository variable. Every device has its own city, stores, watchlist and notification types, so friends can use the same server (up to 20 devices); each kaufDA page is still fetched only once per run. Web Push encryption (RFC 8291) and VAPID signing (RFC 8292) are implemented with `node:crypto`, still with no dependencies. What was already sent is remembered between runs in the Actions cache, so you hear about each offer and leaflet once.
 
 **Setup (once):**
 
@@ -71,7 +71,9 @@ The free web server sleeps and loses its disk, so the daily check runs on GitHub
 4. In the GitHub repository (Settings › Secrets and variables › Actions), add the secrets `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` with the same values.
 5. In the app: Settings › Notifications, enter the `NOTIFY_TOKEN`, choose what you want to hear about and tap *Turn on for this device*. *Send a test* checks the whole path.
 
-On iPhone and iPad (iOS 16.4+), Web Push only works in the installed app: add it to the Home Screen first and open it from there. To run the check right away, start the *Notify* workflow by hand in the Actions tab; tick *force* to resend everything.
+**Friends:** send them the app's address and the `NOTIFY_TOKEN`. They set up their own watchlist and stores, then turn notifications on in Settings; nobody's settings affect anyone else's. Anyone with the token can sign devices up, so only share it with people you trust, and change it on Render if you need to lock everyone else out (devices that are already signed up keep working).
+
+On iPhone and iPad (iOS 16.4+), Web Push only works in the installed app: add it to the Home Screen first and open it from there. To run the check right away, start the *Notify* workflow by hand in the Actions tab; tick *force* to resend everything. Locally, `DRY_RUN=true PUSH_CONFIG='…' npm run notify` prints what each device would get without sending anything.
 
 ### API
 
@@ -81,7 +83,7 @@ On iPhone and iPad (iOS 16.4+), Web Push only works in the installed app: add it
 | `GET /api/store?id=lidl&city=Karlsruhe` | Leaflets and selected offers for a store in a city |
 | `GET /api/search?q=Nutella&city=Karlsruhe` | Offers matching a keyword in a city (`found: false` if kaufDA doesn't know the word) |
 | `GET /api/push/key` | Whether notifications are set up, and the VAPID public key |
-| `POST /api/push/config` | Save notification settings and this device's push subscription (needs `NOTIFY_TOKEN`) |
+| `POST /api/push/config` | Save this device's push subscription and its settings, or remove it with `unsubscribe: true` (needs `NOTIFY_TOKEN`) |
 | `POST /api/push/test` | Send a test notification to a subscription (needs `NOTIFY_TOKEN`) |
 | `GET /healthz` | Health check |
 

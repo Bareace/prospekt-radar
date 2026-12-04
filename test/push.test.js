@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { encryptPayload, generateVapidKeys, vapidAuthorization, isValidSubscription, sendPush } from '../src/webpush.js';
-import { mergeConfig } from '../src/pushconfig.js';
+import { mergeConfig, normalizeConfig, ConfigError, MAX_DEVICES } from '../src/pushconfig.js';
 import { planNotifications } from '../src/notify.js';
 import { dealScore, bestDeals, matchesKeyword } from '../public/deals.js';
 import { createApp } from '../src/app.js';
@@ -15,7 +15,7 @@ function fakeSubscription(host = 'fcm.googleapis.com') {
   return {
     ua,
     auth,
-    sub: { endpoint: `https://${host}/fcm/send/abc123`, keys: { p256dh: ua.getPublicKey().toString('base64url'), auth: auth.toString('base64url') } },
+    sub: { endpoint: `https://${host}/fcm/send/${crypto.randomBytes(6).toString("hex")}`, keys: { p256dh: ua.getPublicKey().toString('base64url'), auth: auth.toString('base64url') } },
   };
 }
 
@@ -70,18 +70,39 @@ test('sendPush reports dead subscriptions', async () => {
   assert.deepEqual(r, { ok: false, status: 410, gone: true });
 });
 
-test('mergeConfig cleans input and keeps one entry per device', () => {
+test('mergeConfig keeps settings per device and cleans input', () => {
+  const me = fakeSubscription().sub;
+  const friend = fakeSubscription('web.push.apple.com').sub;
+  let cfg = mergeConfig(null, { city: 'Karlsruhe', lang: 'tr', stores: ['lidl', 'nope'], watch: ['Nutella', 'x', 'Nutella'], rules: { watch: 1, deals: 0 }, subscription: me, label: 'iPad' });
+  cfg = mergeConfig(cfg, { city: 'Stuttgart', stores: ['rossmann'], watch: ['Nivea'], subscription: friend });
+  assert.equal(cfg.devices.length, 2);
+  const [a, b] = cfg.devices;
+  assert.deepEqual([a.city, a.lang, a.stores, a.watch, a.label], ['Karlsruhe', 'tr', ['lidl'], ['Nutella'], 'iPad']);
+  assert.deepEqual(a.rules, { watch: true, deals: false, brochures: false });
+  assert.deepEqual([b.city, b.stores, b.watch], ['Stuttgart', ['rossmann'], ['Nivea']]);
+
+  // Updating one device leaves the other alone; unknown fields keep their old value.
+  cfg = mergeConfig(cfg, { watch: ['Kaffee'], city: '<b>', subscription: me });
+  assert.deepEqual(cfg.devices.find((d) => d.endpoint === me.endpoint).watch, ['Kaffee']);
+  assert.equal(cfg.devices.find((d) => d.endpoint === me.endpoint).city, 'Karlsruhe');
+  assert.deepEqual(cfg.devices.find((d) => d.endpoint === friend.endpoint).watch, ['Nivea']);
+
+  cfg = mergeConfig(cfg, { subscription: friend, unsubscribe: true });
+  assert.deepEqual(cfg.devices.map((d) => d.endpoint), [me.endpoint]);
+  assert.throws(() => mergeConfig(cfg, { watch: ['x'] }), ConfigError);
+});
+
+test('mergeConfig refuses more than MAX_DEVICES devices', () => {
+  let cfg = null;
+  for (let i = 0; i < MAX_DEVICES; i++) cfg = mergeConfig(cfg, { subscription: fakeSubscription().sub });
+  assert.throws(() => mergeConfig(cfg, { subscription: fakeSubscription().sub }), /too_many_devices/);
+});
+
+test('normalizeConfig gives every device of an old shared config its own copy', () => {
   const { sub } = fakeSubscription();
-  let cfg = mergeConfig(null, { city: 'Karlsruhe', lang: 'tr', stores: ['lidl', 'nope'], watch: ['Nutella', 'x', 'Nutella'], rules: { watch: 1, deals: 0 }, subscription: sub });
-  assert.deepEqual(cfg.stores, ['lidl']);
-  assert.deepEqual(cfg.watch, ['Nutella']);
-  assert.deepEqual(cfg.rules, { watch: true, deals: false, brochures: false });
-  assert.equal(cfg.devices.length, 1);
-  cfg = mergeConfig(cfg, { subscription: sub });
-  assert.equal(cfg.devices.length, 1);
-  cfg = mergeConfig(cfg, { subscription: sub, unsubscribe: true });
-  assert.equal(cfg.devices.length, 0);
-  assert.equal(mergeConfig(cfg, { city: '<b>' }).city, 'Karlsruhe');
+  const cfg = normalizeConfig({ v: 1, city: 'Karlsruhe', lang: 'tr', stores: ['dm'], watch: ['Nutella'], rules: { watch: true, deals: false, brochures: true }, devices: [{ ...sub, at: 1 }] });
+  assert.equal(cfg.v, 2);
+  assert.deepEqual([cfg.devices[0].city, cfg.devices[0].watch, cfg.devices[0].rules.deals], ['Karlsruhe', ['Nutella'], false]);
 });
 
 // ---------------------------------------------------------------- deals
@@ -175,9 +196,10 @@ test('push key is public, config and test need the token', async () => {
 
   const { sub, ua, auth } = fakeSubscription();
   assert.equal((await post('/api/push/config', { token: 'nope', subscription: sub })).status, 401);
+  assert.equal((await post('/api/push/config', { token: 'sesame', watch: ['x'] })).status, 400);
   const ok = await post('/api/push/config', { token: 'sesame', subscription: sub, watch: ['Nutella'], stores: ['lidl'] });
   assert.deepEqual(ok.body, { ok: true, devices: 1 });
-  assert.deepEqual(stored.watch, ['Nutella']);
+  assert.deepEqual(stored.devices[0].watch, ['Nutella']);
 
   assert.equal((await post('/api/push/test', { token: 'sesame', subscription: { ...sub, endpoint: 'https://evil.example.com/x' } })).status, 400);
   const t = await post('/api/push/test', { token: 'sesame', subscription: sub, text: 'Hi' });

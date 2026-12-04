@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractNextData, parsePublisherPage, parseSearchPage, publisherPageUrl, searchPageUrl, toSlug } from './kaufda.js';
 import { RETAILERS, RETAILER_BY_ID, publicRetailer } from './retailers.js';
-import { mergeConfig } from './pushconfig.js';
+import { ConfigError, mergeConfig } from './pushconfig.js';
 import { isValidSubscription, sendPush } from './webpush.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
@@ -144,9 +144,14 @@ export function createApp(options = {}) {
   async function handlePushConfig(req, res) {
     const body = await readJsonBody(req);
     checkToken(body);
-    if (body.subscription && !isValidSubscription(body.subscription)) throw new HttpError(400, 'invalid_subscription');
     const current = await cfg.configStore.read();
-    const next = mergeConfig(current, body);
+    let next;
+    try {
+      next = mergeConfig(current, body);
+    } catch (err) {
+      if (err instanceof ConfigError) throw new HttpError(err.code === 'too_many_devices' ? 409 : 400, err.code);
+      throw err;
+    }
     await cfg.configStore.write(next);
     sendJson(res, 200, { ok: true, devices: next.devices.length });
   }

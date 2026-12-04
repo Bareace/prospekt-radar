@@ -368,7 +368,7 @@ function pushSection() {
       LS.set('pushRules', Object.fromEntries(ruleBoxes.map((l) => [l.querySelector('input').value, l.querySelector('input').checked])));
     };
     const fail = (err) => {
-      const msg = { wrong_token: t('pushWrongToken'), permission_denied: t('pushDenied') }[err.code] ?? t('pushError');
+      const msg = { wrong_token: t('pushWrongToken'), permission_denied: t('pushDenied'), too_many_devices: t('pushFull') }[err.code] ?? t('pushError');
       put(status, msg); status.className = 'pushstatus error';
     };
     const draw = async () => {

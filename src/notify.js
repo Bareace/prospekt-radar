@@ -73,13 +73,15 @@ export function planNotifications(data, config, state, { now = Date.now(), force
   const storeOffers = ids.flatMap((id) => data.stores[id]?.offers ?? []).filter(live);
   const messages = [];
 
-  // The same product is often in two leaflets of one store; count it once.
-  const seenProduct = new Set();
+  // The same product is often in two leaflets of one store, sometimes under
+  // slightly different names ("Nutella Plant Based" / "Plant Based"); count it once.
+  const seenProducts = [];
   const once = (o) => {
-    const k = `${o.retailer}|${fold(o.title)}|${o.price}`;
-    if (seenProduct.has(k)) return false;
-    seenProduct.add(k);
-    return true;
+    const t = fold(o.title);
+    const dup = seenProducts.some((x) => x.retailer === o.retailer && x.price === o.price && x.oldPrice === o.oldPrice
+      && (x.t.includes(t) || t.includes(x.t)));
+    if (!dup) seenProducts.push({ retailer: o.retailer, price: o.price, oldPrice: o.oldPrice, t });
+    return !dup;
   };
 
   // 1. Watchlist matches
