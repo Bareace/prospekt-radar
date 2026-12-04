@@ -1,6 +1,6 @@
 // Caches the app shell so it opens instantly (and offline). Offer data lives
 // in localStorage (see app.js), so /api/ is never cached here.
-const CACHE = 'prospekt-radar-v3';
+const CACHE = 'prospekt-radar-v4';
 const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/i18n.js', '/deals.js', '/icon.svg', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

@@ -73,3 +73,24 @@ test('serves the app shell and blocks path traversal', async () => {
   const t = await fetch(`${base}/..%2f..%2fpackage.json`);
   assert.notEqual(t.status, 200);
 });
+
+test('store offers accumulate across kaufDA rotations while still valid', async () => {
+  let round = 0;
+  const page = () => {
+    const next = storeNext();
+    const items = next.props.pageProps.pageInformation.offers.main.items;
+    const future = '2099-01-01T00:00:00.000+0000';
+    // First visit shows offer A, the next one offer B (kaufDA rotates its selection).
+    next.props.pageProps.pageInformation.offers.main.items = [{ ...items[0], id: round === 0 ? 'A' : 'B', title: round === 0 ? 'Apfel' : 'Birne', validUntil: future }];
+    round++;
+    return new Response(toHtml(next), { status: 200 });
+  };
+  const app = createApp({ fetch: async () => page(), storeTtlMs: 0 });
+  await new Promise((r) => app.listen(0, r));
+  const u = `http://localhost:${app.address().port}/api/store?id=lidl`;
+  const first = await (await fetch(u)).json();
+  const second = await (await fetch(u)).json();
+  app.close();
+  assert.deepEqual(first.offers.map((o) => o.id), ['A']);
+  assert.deepEqual(second.offers.map((o) => o.id), ['B', 'A']);
+});

@@ -13,7 +13,7 @@ const LS = {
   del(key) { try { localStorage.removeItem(`pr.${key}`); } catch { /* ignore */ } },
 };
 
-const FRESH_MS = 30 * 60 * 1000;
+const FRESH_MS = 15 * 60 * 1000;
 
 const state = {
   retailers: [],
@@ -184,13 +184,16 @@ async function getJson(url) {
 const memo = new Map();
 
 /** Cached fetch: memory → localStorage (if fresh) → network; falls back to stale data offline. */
-function cached(key, url) {
-  if (memo.has(key)) return memo.get(key);
+function cached(key, url, merge = null) {
+  // An installed app can stay open for days; don't keep serving old answers.
+  const hit = memo.get(key);
+  if (hit && Date.now() - hit.at < FRESH_MS) return hit.p;
   const saved = LS.get(`c.${key}`, null);
   const p = (async () => {
     if (saved && Date.now() - saved.at < FRESH_MS) return { data: saved.data };
     try {
-      const data = await getJson(url);
+      let data = await getJson(url);
+      if (merge && saved) data = merge(data, saved.data);
       LS.set(`c.${key}`, { at: Date.now(), data });
       return { data };
     } catch (err) {
@@ -199,11 +202,19 @@ function cached(key, url) {
       throw err;
     }
   })();
-  memo.set(key, p);
+  memo.set(key, { p, at: Date.now() });
   return p;
 }
 
-const loadStore = (id) => cached(`store.${fold(city())}.${id}`, `/api/store?id=${encodeURIComponent(id)}&city=${encodeURIComponent(city())}`);
+/** Keeps offers from earlier visits that are still valid, after the current ones. */
+function mergeOffers(fresh, old) {
+  const now = Date.now();
+  const ids = new Set(fresh.offers.map((o) => o.id));
+  const keep = (old.offers ?? []).filter((o) => !ids.has(o.id) && (!o.validUntil || o.validUntil > now));
+  return { ...fresh, offers: [...fresh.offers, ...keep].slice(0, 150) };
+}
+
+const loadStore = (id) => cached(`store.${fold(city())}.${id}`, `/api/store?id=${encodeURIComponent(id)}&city=${encodeURIComponent(city())}`, mergeOffers);
 const loadSearch = (q) => cached(`search.${fold(city())}.${getLang()}.${fold(q)}`, `/api/search?q=${encodeURIComponent(q)}&city=${encodeURIComponent(city())}&lang=${getLang()}`);
 
 function forgetCache() {
@@ -822,6 +833,15 @@ async function init() {
   state.byId = new Map(state.retailers.map((r) => [r.id, r]));
   window.addEventListener('hashchange', route);
   route();
+  // Coming back to an app that was left open: show this week's data, not last week's.
+  let shownAt = Date.now();
+  window.addEventListener('hashchange', () => { shownAt = Date.now(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - shownAt > FRESH_MS && !sheet.open) {
+      shownAt = Date.now();
+      route();
+    }
+  });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 

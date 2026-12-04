@@ -15,6 +15,7 @@ export const DEFAULTS = {
   defaultCity: 'Karlsruhe',
   // Leaflets change at most once a day, so there is no point asking more often.
   storeTtlMs: 30 * 60 * 1000,
+  maxOffersPerStore: 120,
   searchTtlMs: 30 * 60 * 1000,
   // kaufDA only has pages for keywords it knows; remember misses for longer.
   missTtlMs: 6 * 60 * 60 * 1000,
@@ -123,7 +124,23 @@ export function createApp(options = {}) {
     const city = readCity(query, cfg);
     const next = await kaufdaPage(publisherPageUrl(city, retailer), cfg.storeTtlMs);
     if (!next) throw new HttpError(404, 'store_not_found_in_city');
-    sendJson(res, 200, { ...parsePublisherPage(next, retailer), fetchedAt: Date.now() });
+    const parsed = parsePublisherPage(next, retailer);
+    sendJson(res, 200, { ...parsed, offers: accumulate(`${toSlug(city)}/${retailer.id}`, parsed.offers), fetchedAt: Date.now() });
+  }
+
+  // kaufDA shows 16 offers per store and changes which 16 from time to time.
+  // Keep every offer we've seen while it's still valid, so everyone gets the
+  // same (and a growing) list instead of whichever 16 were shown last.
+  const seenOffers = new Map(); // "City/store" → Map(id → offer)
+  function accumulate(key, fresh, now = Date.now()) {
+    const seen = seenOffers.get(key) ?? new Map();
+    for (const o of fresh) seen.set(o.id, o);
+    for (const [id, o] of seen) if (o.validUntil && o.validUntil < now) seen.delete(id);
+    while (seen.size > cfg.maxOffersPerStore) seen.delete(seen.keys().next().value);
+    seenOffers.set(key, seen);
+    const freshIds = new Set(fresh.map((o) => o.id));
+    // Newest selection first, in kaufDA's order; then the ones seen earlier.
+    return [...fresh, ...[...seen.values()].filter((o) => !freshIds.has(o.id))];
   }
 
   async function handleSearch(query, res) {
