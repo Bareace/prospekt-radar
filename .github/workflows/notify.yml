@@ -1,0 +1,39 @@
+name: Notify
+
+# Every morning: check this week's offers and send push notifications.
+# Settings come from the PUSH_CONFIG repository variable, which the app
+# writes when you change notification settings on your phone.
+on:
+  schedule:
+    - cron: '17 6 * * *' # 07:17 in winter, 08:17 in summer (Germany)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Send everything again, even if already sent'
+        type: boolean
+        default: false
+
+concurrency: notify
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Remembers what was already sent, from one run to the next.
+      - uses: actions/cache@v4
+        with:
+          path: .notify-state
+          key: notify-state-${{ github.run_id }}
+          restore-keys: notify-state-
+      - run: node scripts/notify.js
+        env:
+          PUSH_CONFIG: ${{ vars.PUSH_CONFIG }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+          FORCE: ${{ inputs.force }}

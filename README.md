@@ -1,11 +1,13 @@
 # Prospekt Radar
 
-This week's leaflets and offers from Lidl, ALDI SÜD, REWE, dm and Rossmann in your city, all in one place. Add the things you buy often to a watchlist and see every week which store has them on offer, then put deals on a shopping list grouped by store.
+This week's leaflets and offers from Lidl, ALDI SÜD, REWE, dm and Rossmann in your city, all in one place. The best deals come first, the things you buy often are on a watchlist, and every morning a push notification tells you what's worth a look.
 
 <p align="center"><img src="docs/screenshot.jpg" alt="Watchlist with Nutella offers, Lidl store page with leaflets, and an offer detail sheet with a yellow price sticker" width="720"></p>
 
 ## Features
 
+- **Top deals** first: offers ranked by real saving (discounts against an RRP, online-only or app-only offers count for less), boosted when they match your watchlist
+- **Push notifications** every morning when something on your watchlist is on offer, a very good deal shows up, or a new leaflet is out
 - **Leaflets (Prospekte)** for every store in your city: the current ones and next week's as soon as they're published, opening in kaufDA's leaflet viewer
 - **Selected offers per store** with price, old price or RRP, discount, price per kg/l, conditions such as *Mit Lidl Plus* or *Nur online*, and validity
 - **Watchlist**: save keywords like *Nutella*, *Kaffee* or *Hähnchen* and see this week's matches across your stores on the home screen
@@ -48,6 +50,29 @@ kaufDA renders its public pages with Next.js, so each page carries its data as J
 
 This is a personal, non-commercial project. Requests are cached for 30 minutes and sent with an identifying User-Agent, so normal use means a handful of page loads per hour.
 
+### Notifications
+
+```
+Phone (Settings › Notifications)                    GitHub Actions, every morning
+  subscribes to Web Push ─► POST /api/push/config      .github/workflows/notify.yml
+                             └► saves devices +          reads PUSH_CONFIG, fetches kaufDA,
+                                watchlist to the  ─────► decides what's new (src/notify.js),
+                                PUSH_CONFIG repo         sends Web Push (src/webpush.js)
+                                variable
+```
+
+The free web server sleeps and loses its disk, so the daily check runs on GitHub Actions instead, and settings are kept in a repository variable. Web Push encryption (RFC 8291) and VAPID signing (RFC 8292) are implemented with `node:crypto`, still with no dependencies. What was already sent is remembered between runs in the Actions cache, so you hear about each offer and leaflet once.
+
+**Setup (once):**
+
+1. Run `npm run vapid` to get a key pair.
+2. Create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) for this repository only, with the repository permission **Variables: Read and write**.
+3. On Render (Environment), set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (e.g. `mailto:you@example.com`), `NOTIFY_TOKEN` (any long random string; you type it once in the app), `GITHUB_TOKEN` (the token from step 2) and `GITHUB_REPO` (e.g. `Bareace/prospekt-radar`).
+4. In the GitHub repository (Settings › Secrets and variables › Actions), add the secrets `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` with the same values.
+5. In the app: Settings › Notifications, enter the `NOTIFY_TOKEN`, choose what you want to hear about and tap *Turn on for this device*. *Send a test* checks the whole path.
+
+On iPhone and iPad (iOS 16.4+), Web Push only works in the installed app: add it to the Home Screen first and open it from there. To run the check right away, start the *Notify* workflow by hand in the Actions tab; tick *force* to resend everything.
+
 ### API
 
 | Endpoint | Description |
@@ -55,6 +80,9 @@ This is a personal, non-commercial project. Requests are cached for 30 minutes a
 | `GET /api/retailers` | Stores the app knows, with colours and default selection |
 | `GET /api/store?id=lidl&city=Karlsruhe` | Leaflets and selected offers for a store in a city |
 | `GET /api/search?q=Nutella&city=Karlsruhe` | Offers matching a keyword in a city (`found: false` if kaufDA doesn't know the word) |
+| `GET /api/push/key` | Whether notifications are set up, and the VAPID public key |
+| `POST /api/push/config` | Save notification settings and this device's push subscription (needs `NOTIFY_TOKEN`) |
+| `POST /api/push/test` | Send a test notification to a subscription (needs `NOTIFY_TOKEN`) |
 | `GET /healthz` | Health check |
 
 `city` defaults to `Karlsruhe` (or `DEFAULT_CITY`). Store ids: `lidl`, `aldi-sued`, `rewe`, `dm`, `rossmann`, `kaufland`, `penny`, `netto`.
@@ -70,7 +98,7 @@ npm start          # http://localhost:3000
 npm test           # unit + integration tests (no network needed)
 ```
 
-`npm run dev` restarts on file changes. Set `PORT` to change the port and `DEFAULT_CITY` to change the default city.
+`npm run dev` restarts on file changes. `npm run vapid` prints a new VAPID key pair for notifications. Set `PORT` to change the port and `DEFAULT_CITY` to change the default city.
 
 ## Deploy
 

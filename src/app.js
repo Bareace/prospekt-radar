@@ -1,9 +1,12 @@
 import http from 'node:http';
+import crypto from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractNextData, parsePublisherPage, parseSearchPage, publisherPageUrl, searchPageUrl, toSlug } from './kaufda.js';
 import { RETAILERS, RETAILER_BY_ID, publicRetailer } from './retailers.js';
+import { mergeConfig } from './pushconfig.js';
+import { isValidSubscription, sendPush } from './webpush.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 
@@ -45,6 +48,22 @@ class TtlCache {
 
 class HttpError extends Error {
   constructor(status, code) { super(code); this.status = status; this.code = code; }
+}
+
+async function readJsonBody(req, limit = 16 * 1024) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new HttpError(413, 'body_too_large');
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw new HttpError(400, 'invalid_json'); }
+}
+
+function sameSecret(a, b) {
+  const h = (x) => crypto.createHash('sha256').update(String(x ?? '')).digest();
+  return crypto.timingSafeEqual(h(a), h(b));
 }
 
 function sendJson(res, status, body, extraHeaders = {}) {
@@ -114,6 +133,37 @@ export function createApp(options = {}) {
     sendJson(res, 200, { query: q, found: true, ...parsed, fetchedAt: Date.now() });
   }
 
+  // ---- notifications (see src/pushconfig.js and scripts/notify.js)
+  const pushReady = () => Boolean(cfg.vapid && cfg.notifyToken && cfg.configStore);
+
+  function checkToken(body) {
+    if (!pushReady()) throw new HttpError(503, 'push_not_configured');
+    if (!sameSecret(body.token, cfg.notifyToken)) throw new HttpError(401, 'wrong_token');
+  }
+
+  async function handlePushConfig(req, res) {
+    const body = await readJsonBody(req);
+    checkToken(body);
+    if (body.subscription && !isValidSubscription(body.subscription)) throw new HttpError(400, 'invalid_subscription');
+    const current = await cfg.configStore.read();
+    const next = mergeConfig(current, body);
+    await cfg.configStore.write(next);
+    sendJson(res, 200, { ok: true, devices: next.devices.length });
+  }
+
+  async function handlePushTest(req, res) {
+    const body = await readJsonBody(req);
+    checkToken(body);
+    if (!isValidSubscription(body.subscription)) throw new HttpError(400, 'invalid_subscription');
+    const r = await sendPush(body.subscription, {
+      title: 'Prospekt Radar',
+      body: String(body.text ?? '').slice(0, 120) || '✓',
+      url: '/#/',
+      tag: 'test',
+    }, cfg.vapid, { fetch: fetchImpl });
+    sendJson(res, r.ok ? 200 : 502, { ok: r.ok, status: r.status });
+  }
+
   async function serveStatic(pathname, res) {
     const rel = decodeURIComponent(pathname === '/' ? '/index.html' : pathname);
     const file = path.resolve(PUBLIC_DIR, `.${rel}`);
@@ -138,11 +188,19 @@ export function createApp(options = {}) {
     const url = new URL(req.url, 'http://localhost');
     try {
       if (req.method === 'OPTIONS') {
-        res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET' });
+        res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type' });
         return res.end();
+      }
+      if (req.method === 'POST') {
+        switch (url.pathname) {
+          case '/api/push/config': return await handlePushConfig(req, res);
+          case '/api/push/test': return await handlePushTest(req, res);
+          default: return sendJson(res, 405, { error: 'method_not_allowed' });
+        }
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method_not_allowed' });
       switch (url.pathname) {
+        case '/api/push/key': return sendJson(res, 200, { enabled: pushReady(), publicKey: pushReady() ? cfg.vapid.publicKey : null });
         case '/healthz': return sendJson(res, 200, { ok: true });
         case '/api/retailers': return sendJson(res, 200, { defaultCity: cfg.defaultCity, retailers: RETAILERS.map(publicRetailer) });
         case '/api/store': return await handleStore(url.searchParams, res);

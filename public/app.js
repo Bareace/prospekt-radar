@@ -1,4 +1,5 @@
 import { t, setLang, getLang, detectLang, locale, LANGS } from './i18n.js';
+import { bestDeals, matchesKeyword, fold } from './deals.js';
 
 // ---------------------------------------------------------------- storage
 
@@ -77,12 +78,6 @@ function validity(item, now = Date.now()) {
   return { text: '', kind: 'current' };
 }
 
-function fold(s) {
-  return String(s ?? '').toLowerCase()
-    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
-    .replace(/[^a-z0-9]/g, '');
-}
-
 function storeTag(retailerId, name, small = false) {
   const r = state.byId.get(retailerId);
   return h('span', {
@@ -148,9 +143,8 @@ function remember(offers) { for (const o of offers) state.offers.set(o.id, o); r
 /** Offers for a keyword: kaufDA's keyword page plus matches among the store highlights we already have. */
 async function findOffers(q, storeIds) {
   const [search, ...stores] = await Promise.allSettled([loadSearch(q), ...storeIds.map(loadStore)]);
-  const needle = fold(q);
   const local = stores.flatMap((s) => (s.status === 'fulfilled' ? s.value.data.offers : []))
-    .filter((o) => fold(`${o.title} ${o.brand ?? ''} ${o.description ?? ''}`).includes(needle));
+    .filter((o) => matchesKeyword(o, q));
   const remote = search.status === 'fulfilled' ? search.value.data.offers : [];
   // The same product often appears in two leaflets of one store; show it once.
   const seen = new Set();
@@ -280,6 +274,144 @@ function openOffer(o) {
 
 sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
 
+// ---------------------------------------------------------------- notifications
+
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const pushRules = () => ({ watch: true, deals: true, brochures: true, ...LS.get('pushRules', {}) });
+
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  return (ua.match(/iPad|iPhone|Android|Macintosh|Windows|Linux/) ?? ['Browser'])[0];
+}
+
+function b64ToBytes(b64) {
+  const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64.length % 4)) % 4));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+
+async function postJson(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(data.error || `http_${r.status}`); e.code = data.error; throw e; }
+  return data;
+}
+
+function pushPayload(extra = {}) {
+  return {
+    token: LS.get('notifyToken', ''),
+    city: city(),
+    lang: getLang(),
+    stores: enabledStores().map((r) => r.id),
+    watch: state.watch,
+    rules: pushRules(),
+    label: deviceLabel(),
+    ...extra,
+  };
+}
+
+async function currentSubscription() {
+  if (!pushSupported()) return null;
+  const reg = await navigator.serviceWorker.ready;
+  return reg.pushManager.getSubscription();
+}
+
+async function enablePush(publicKey) {
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') throw Object.assign(new Error('denied'), { code: 'permission_denied' });
+  const reg = await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription())
+    ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+  await postJson('/api/push/config', pushPayload({ subscription: sub.toJSON() }));
+  LS.set('pushOn', true);
+  return sub;
+}
+
+async function disablePush() {
+  const sub = await currentSubscription();
+  if (sub) {
+    await postJson('/api/push/config', pushPayload({ subscription: sub.toJSON(), unsubscribe: true })).catch(() => {});
+    await sub.unsubscribe().catch(() => {});
+  }
+  LS.set('pushOn', false);
+}
+
+/** Sends changed settings (watchlist, stores, city …) to the notification job. Best effort. */
+async function syncPush() {
+  if (!LS.get('pushOn', false)) return;
+  try {
+    const sub = await currentSubscription();
+    await postJson('/api/push/config', pushPayload(sub ? { subscription: sub.toJSON() } : {}));
+  } catch { /* offline or not configured; next change will retry */ }
+}
+
+function pushSection() {
+  const box = h('fieldset', { class: 'push' }, h('legend', {}, t('pushTitle')), loadingLine());
+  const say = (msg, kind = '') => h('p', { class: `pushstatus ${kind}` }, msg);
+
+  (async () => {
+    if (!pushSupported()) return put(box, h('legend', {}, t('pushTitle')), say(isIOS() ? t('pushIOS') : t('pushUnsupported'), 'muted'));
+    let key;
+    try { key = await getJson('/api/push/key'); } catch { key = { enabled: false }; }
+    if (!key.enabled) return put(box, h('legend', {}, t('pushTitle')), say(t('pushServerOff'), 'muted'));
+
+    const token = h('input', { type: 'password', value: LS.get('notifyToken', ''), autocomplete: 'off', 'aria-label': t('pushToken') });
+    const rules = pushRules();
+    const ruleBoxes = ['watch', 'deals', 'brochures'].map((r) => h('label', { class: 'check' },
+      h('input', { type: 'checkbox', value: r, checked: rules[r] }), t(`pushRule_${r}`)));
+    const status = say('');
+    const toggle = h('button', { type: 'button', class: 'primary' });
+    const test = h('button', { type: 'button', class: 'secondary' }, t('pushTest'));
+
+    const saveLocal = () => {
+      LS.set('notifyToken', token.value.trim());
+      LS.set('pushRules', Object.fromEntries(ruleBoxes.map((l) => [l.querySelector('input').value, l.querySelector('input').checked])));
+    };
+    const fail = (err) => {
+      const msg = { wrong_token: t('pushWrongToken'), permission_denied: t('pushDenied') }[err.code] ?? t('pushError');
+      put(status, msg); status.className = 'pushstatus error';
+    };
+    const draw = async () => {
+      const on = LS.get('pushOn', false) && Boolean(await currentSubscription());
+      toggle.textContent = on ? t('pushOff') : t('pushOn');
+      test.hidden = !on;
+      if (!status.textContent) { put(status, on ? t('pushActive') : t('pushHint')); status.className = 'pushstatus muted'; }
+      return on;
+    };
+
+    toggle.addEventListener('click', async () => {
+      saveLocal();
+      toggle.disabled = true;
+      put(status, '');
+      try {
+        if (await draw()) { await disablePush(); put(status, t('pushDisabled')); }
+        else { await enablePush(key.publicKey); put(status, t('pushEnabled')); }
+        status.className = 'pushstatus ok';
+      } catch (err) { fail(err); }
+      toggle.disabled = false;
+      draw();
+    });
+    test.addEventListener('click', async () => {
+      saveLocal();
+      try {
+        const sub = await currentSubscription();
+        await postJson('/api/push/test', { token: LS.get('notifyToken', ''), subscription: sub.toJSON(), text: t('pushTestText') });
+        put(status, t('pushTestSent')); status.className = 'pushstatus ok';
+      } catch (err) { fail(err); }
+    });
+    for (const l of ruleBoxes) l.querySelector('input').addEventListener('change', () => { saveLocal(); syncPush(); });
+
+    put(box,
+      h('legend', {}, t('pushTitle')),
+      h('label', { class: 'field' }, h('span', { class: 'sub' }, t('pushToken')), token, h('small', {}, t('pushTokenHint'))),
+      h('div', { class: 'checks' }, ruleBoxes),
+      h('div', { class: 'actions' }, toggle, test),
+      status);
+    draw();
+  })();
+  return box;
+}
+
 // ---------------------------------------------------------------- views
 
 function viewHome() {
@@ -295,13 +427,17 @@ function viewHome() {
       e.preventDefault();
       const q = input.value.trim();
       if (q.length < 2) return;
-      if (!state.watch.some((w) => fold(w) === fold(q))) { state.watch.push(q); LS.set('watch', state.watch); }
+      if (!state.watch.some((w) => fold(w) === fold(q))) { state.watch.push(q); LS.set('watch', state.watch); syncPush(); }
       input.value = '';
       renderWatch();
     },
   }, input, h('button', { type: 'submit' }, t('watchAdd')));
 
+  const watchHits = new Set(); // offer ids that match the watchlist
+  let watchDone = [];
+
   function renderWatch() {
+    watchDone = [];
     put(watchList, ...state.watch.map((q) => {
       const rail = h('div', { class: 'rail' }, loadingLine());
       const count = h('span', { class: 'count' });
@@ -310,19 +446,21 @@ function viewHome() {
           h('span', { class: 'kw' }, q,
             h('button', {
               type: 'button', class: 'x', 'aria-label': t('remove', { q }),
-              onclick: () => { state.watch = state.watch.filter((w) => w !== q); LS.set('watch', state.watch); row.remove(); },
+              onclick: () => { state.watch = state.watch.filter((w) => w !== q); LS.set('watch', state.watch); row.remove(); syncPush(); },
             }, '×')),
           count),
         rail);
       const ids = stores.map((r) => r.id);
-      findOffers(q, ids).then(({ offers, known, failed }) => {
+      watchDone.push(findOffers(q, ids).then(({ offers, known, failed }) => {
         const mine = offers.filter((o) => ids.includes(o.retailer))
           .sort((a, b) => (a.validFrom > Date.now()) - (b.validFrom > Date.now()) || (a.price ?? 1e9) - (b.price ?? 1e9));
         count.textContent = mine.length ? String(mine.length) : '';
         if (failed) put(rail, errorBox(t('errorStore', { store: 'kaufDA' })));
         else if (mine.length) put(rail, ...mine.map(offerCard));
         else put(rail, h('p', { class: 'muted' }, known ? t('watchNone') : t('watchUnknown', { q })));
-      });
+        for (const o of mine) watchHits.add(o.id);
+        return mine;
+      }));
       return row;
     }));
   }
@@ -361,7 +499,21 @@ function viewHome() {
   }
   Promise.allSettled(blocks.map((b) => b.done)).then(drawBrochures);
 
+  // --- top deals across all chosen stores (and watchlist matches)
+  const topRail = h('div', { class: 'rail' }, loadingLine());
+  Promise.allSettled(blocks.map((b) => b.done)).then(async () => {
+    const watchOffers = (await Promise.allSettled(watchDone)).flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+    const storeOffers = (await Promise.allSettled(stores.map((r) => loadStore(r.id))))
+      .flatMap((r) => (r.status === 'fulfilled' ? r.value.data.offers : []));
+    const top = bestDeals([...watchOffers, ...storeOffers], { boost: watchHits });
+    if (top.length) put(topRail, ...top.map(offerCard));
+    else put(topRail, h('p', { class: 'muted' }, t('topNone')));
+  });
+
   return [
+    h('section', { class: 'top' },
+      h('div', { class: 'sectionhead' }, h('h2', {}, t('topTitle')), h('span', { class: 'muted small' }, t('topHint'))),
+      topRail),
     h('section', { class: 'watch' },
       h('h2', {}, t('watchTitle')),
       state.watch.length ? null : h('p', { class: 'muted' }, t('watchHint')),
@@ -526,6 +678,7 @@ function viewSettings() {
       LS.set('stores', state.stores);
       const lang = langBoxes.map((l) => l.querySelector('input')).find((i) => i.checked)?.value;
       if (lang) { LS.set('lang', lang); setLang(lang); }
+      syncPush();
       location.hash = '#/';
     },
   },
@@ -533,7 +686,7 @@ function viewSettings() {
   h('fieldset', {}, h('legend', {}, t('stores')), h('div', { class: 'storepicks' }, storeBoxes)),
   h('fieldset', {}, h('legend', {}, t('language')), h('div', { class: 'langpicks' }, langBoxes)),
   h('button', { type: 'submit', class: 'primary' }, t('save')));
-  return [h('h1', { class: 'pagetitle' }, t('settings')), form];
+  return [h('h1', { class: 'pagetitle' }, t('settings')), form, pushSection()];
 }
 
 // ---------------------------------------------------------------- router

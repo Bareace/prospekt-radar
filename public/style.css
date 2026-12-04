@@ -159,8 +159,8 @@ main > section, main > div > section { margin-bottom: 1.8rem; }
   overflow: hidden;
   cursor: pointer;
 }
-.offer .ph { position: relative; aspect-ratio: 1; background: #fff; border-bottom: 1px solid var(--line); }
-.offer .ph img { width: 100%; height: 100%; object-fit: contain; padding: 8%; }
+.offer .ph { position: relative; aspect-ratio: 1; background: #fff; border-bottom: 1px solid var(--line); overflow: hidden; }
+.offer .ph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; padding: 8%; }
 .offer .body { display: flex; flex-direction: column; gap: .3rem; padding: .55rem .6rem .65rem; flex: 1; }
 .offer .body .storetag { align-self: flex-start; }
 .offer .title {
@@ -352,3 +352,19 @@ dialog#sheet[open] { animation: rise .22s ease-out; }
 .toggle { display: inline-flex; align-items: center; gap: .5rem; margin-bottom: .8rem; cursor: pointer; }
 .toggle input { width: 18px; height: 18px; accent-color: var(--ink); }
 .source { color: var(--muted); font-size: .78rem; margin-top: 2rem; }
+
+/* ---------------------------------------------------------------- notifications */
+
+.push { max-width: 520px; margin-top: 2.2rem; padding-top: 1.4rem; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: .9rem; }
+.push .field .sub { font-size: .95rem; font-weight: 650; font-stretch: 100%; }
+.checks { display: flex; flex-direction: column; gap: .5rem; }
+.check { display: flex; align-items: flex-start; gap: .6rem; cursor: pointer; }
+.check input { width: 20px; height: 20px; margin-top: .1rem; accent-color: var(--ink); flex: none; }
+.push .actions { margin-top: 0; }
+.push button[hidden] { display: none; }
+.pushstatus { margin: 0; font-size: .9rem; }
+.pushstatus.ok { color: var(--soon); font-weight: 650; }
+.pushstatus.error { color: var(--sale); font-weight: 650; }
+.pushstatus.muted { color: var(--muted); }
+.top .sectionhead { align-items: baseline; justify-content: flex-start; gap: .6rem; }
+.top .sectionhead .muted { margin: 0; }

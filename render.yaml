@@ -10,3 +10,5 @@ services:
     envVars:
       - key: DEFAULT_CITY
         value: Karlsruhe
+      - key: GITHUB_REPO
+        value: Bareace/prospekt-radar
